@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Заметки</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#1d1d21">
+    <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500&family=Roboto+Mono&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
+    
+    <link id="prism-theme" href="" rel="stylesheet" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-markup.min.js"></script>
+
+    <style>
+        :root {
+            --bg: #0f0f12;
+            --surface: #1d1d21;
+            --primary: #d0bcff;
+            --on-surface: #e6e1e5;
+            --accent: #381e72;
+        }
+
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { 
+            margin: 0; font-family: 'Google Sans', sans-serif; 
+            background: var(--bg); color: var(--on-surface);
+            height: 100vh; overflow: hidden;
+        }
+
+        .screen {
+            position: absolute; width: 100%; height: 100%;
+            display: none; flex-direction: column;
+            animation: slide 0.25s ease-out;
+        }
+        @keyframes slide { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .screen.active { display: flex; }
+
+        .header { padding: 24px; font-size: 28px; font-weight: 500; display: flex; justify-content: space-between; align-items: center; }
+        
+        .notes-grid { 
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); 
+            gap: 16px; padding: 16px; overflow-y: auto;
+        }
+        .note-card {
+            background: var(--surface); padding: 20px; border-radius: 28px;
+            height: 150px; border: 1px solid #333; transition: 0.2s;
+            display: flex; flex-direction: column; justify-content: space-between;
+        }
+        .note-card:active { transform: scale(0.96); }
+
+        .toolbar { 
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 10px; background: var(--surface); border-bottom: 1px solid #333;
+        }
+        .tool-group { display: flex; gap: 2px; }
+        .icon-btn {
+            background: none; border: none; color: var(--on-surface);
+            width: 44px; height: 44px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .icon-btn.active { color: var(--primary); background: var(--accent); }
+
+        .editor-container { position: relative; flex: 1; background: #151518; margin: 12px; border-radius: 24px; overflow: hidden; }
+        #editor, #highlighting {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            padding: 20px; border: none; font-family: 'Roboto Mono', monospace;
+            font-size: 15px; line-height: 1.6; white-space: pre-wrap; word-wrap: break-word; outline: none;
+        }
+        #editor { color: white; background: transparent; z-index: 2; resize: none; }
+        #highlighting { z-index: 1; pointer-events: none; opacity: 0; overflow-y: auto; }
+        #highlighting.visible { opacity: 1; }
+        #editor.hidden_text { color: transparent; caret-color: white; }
+
+        .fab {
+            position: fixed; bottom: 32px; right: 24px;
+            background: var(--primary); color: var(--accent);
+            width: 64px; height: 64px; border-radius: 20px;
+            display: flex; align-items: center; justify-content: center;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.4); border: none;
+        }
+
+        #preview-modal {
+            position:fixed; top:0; left:0; width:100%; height:100%;
+            background:white; z-index:999; display:none; flex-direction:column;
+        }
+    </style>
+</head>
+<body>
+
+<div id="screen-main" class="screen active">
+    <div class="header">Заметки</div>
+    <div id="notes-grid" class="notes-grid"></div>
+    <button class="fab" onclick="createNewNote()"><i class="material-icons-round">add</i></button>
+</div>
+
+<div id="screen-editor" class="screen">
+    <div class="toolbar">
+        <button class="icon-btn" onclick="closeEditor()"><i class="material-icons-round">arrow_back</i></button>
+        <div class="tool-group">
+            <button class="icon-btn" onclick="undo()"><i class="material-icons-round">undo</i></button>
+            <button class="icon-btn" onclick="redo()"><i class="material-icons-round">redo</i></button>
+        </div>
+        <div class="tool-group">
+            <button id="btn-syntax" class="icon-btn" onclick="toggleSyntax()"><i class="material-icons-round">visibility</i></button>
+            <button class="icon-btn" onclick="runHTML()"><i class="material-icons-round">play_arrow</i></button>
+            <button class="icon-btn" onclick="deleteNote()"><i class="material-icons-round">delete</i></button>
+        </div>
+    </div>
+    <div class="editor-container">
+        <pre id="highlighting" aria-hidden="true"><code class="language-html" id="hl-content"></code></pre>
+        <textarea id="editor" spellcheck="false" oninput="handleInput()" onscroll="syncScroll()"></textarea>
+    </div>
+</div>
+
+<div id="preview-modal">
+    <button onclick="document.getElementById('preview-modal').style.display='none'" style="height:60px;border:none;background:#222;color:white;font-size:16px;">Закрыть</button>
+    <iframe id="p-frame" style="flex:1;width:100%;border:none;"></iframe>
+</div>
+
+<script>
+    let db, notes = [], currentNoteId = null;
+    let history = [], hStep = -1;
+    let syntaxOn = false;
+
+    const editor = document.getElementById('editor');
+    const hlArea = document.getElementById('highlighting');
+    const hlContent = document.getElementById('hl-content');
+
+    // DB
+    const req = indexedDB.open("MNotesFinal", 1);
+    req.onupgradeneeded = e => e.target.result.createObjectStore("notes", { keyPath: "id" });
+    req.onsuccess = e => { db = e.target.result; load(); };
+
+    function load() {
+        db.transaction("notes").objectStore("notes").getAll().onsuccess = e => {
+            notes = e.target.result.sort((a,b) => b.id - a.id);
+            render();
+        };
+    }
+
+    function render() {
+        document.getElementById('notes-grid').innerHTML = notes.map(n => `
+            <div class="note-card" onclick="openNote(${n.id})">
+                <div style="font-size:13px; opacity:0.8; overflow:hidden;">${n.text.substring(0,80) || '...'}</div>
+                <div style="font-size:10px; color:var(--primary)">${new Date(n.id).toLocaleDateString()}</div>
+            </div>
+        `).join('');
+    }
+
+    function toggleSyntax() {
+        syntaxOn = !syntaxOn;
+        const btn = document.getElementById('btn-syntax');
+        const theme = document.getElementById('prism-theme');
+        if (syntaxOn) {
+            theme.href = "https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css";
+            btn.classList.add('active');
+            hlArea.classList.add('visible');
+            editor.classList.add('hidden_text');
+            updateHl();
+        } else {
+            theme.href = "";
+            btn.classList.remove('active');
+            hlArea.classList.remove('visible');
+            editor.classList.remove('hidden_text');
+        }
+    }
+
+    function handleInput() {
+        if (syntaxOn) updateHl();
+        saveH(); 
+        const text = editor.value;
+        db.transaction("notes", "readwrite").objectStore("notes").put({ id: currentNoteId, text });
+    }
+
+    function updateHl() {
+        hlContent.textContent = editor.value;
+        Prism.highlightElement(hlContent);
+    }
+
+    function syncScroll() { hlArea.scrollTop = editor.scrollTop; }
+
+    function openNote(id) {
+        currentNoteId = id;
+        const n = notes.find(x => x.id === id);
+        editor.value = n.text;
+        history = [n.text]; hStep = 0;
+        if (syntaxOn) updateHl();
+        document.getElementById('screen-main').classList.remove('active');
+        document.getElementById('screen-editor').classList.add('active');
+    }
+
+    function createNewNote() {
+        const id = Date.now();
+        db.transaction("notes", "readwrite").objectStore("notes").add({ id, text: "" });
+        notes.unshift({ id, text: "" });
+        openNote(id);
+    }
+
+    function saveH() {
+        if (editor.value === history[hStep]) return;
+        history = history.slice(0, hStep + 1);
+        history.push(editor.value);
+        hStep++;
+    }
+
+    function undo() { if (hStep > 0) { hStep--; editor.value = history[hStep]; if(syntaxOn) updateHl(); } }
+    function redo() { if (hStep < history.length-1) { hStep++; editor.value = history[hStep]; if(syntaxOn) updateHl(); } }
+
+    function runHTML() {
+        document.getElementById('preview-modal').style.display = 'flex';
+        document.getElementById('p-frame').srcdoc = editor.value;
+    }
+
+    function closeEditor() {
+        document.getElementById('screen-editor').classList.remove('active');
+        document.getElementById('screen-main').classList.add('active');
+        load();
+    }
+
+    function deleteNote() {
+        if(confirm("Удалить?")) {
+            db.transaction("notes", "readwrite").objectStore("notes").delete(currentNoteId);
+            notes = notes.filter(x => x.id !== currentNoteId);
+            closeEditor();
+        }
+    }
+
+    // Регистрация Service Worker
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('./sw.js').catch(console.error);
+        });
+    }
+</script>
+</body>
+</html>
